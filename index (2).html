@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ELL, LOCK TF IN</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#020202">
+  
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap');
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; background: #020202; color: #fff; font-family: 'Space Mono', monospace; overflow-x: hidden; }
+    ::-webkit-scrollbar { display: none; }
+    input[type=time]::-webkit-calendar-picker-indicator { filter: invert(1); opacity: 0.4; }
+    input, select, button, textarea { font-family: 'Space Mono', monospace; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback } = React;
+
+    const STORAGE_KEYS = {
+      classes: "ell_lockin_classes_v1",
+      attendance: "ell_lockin_attendance_v1",
+      pdfs: "ell_lockin_pdfs_v1",
+      customUnits: "ell_lockin_custom_units_v1",
+    };
+
+    const DEFAULT_UNITS = [
+      "EMG 2101 – History of Technology",
+      "SPH 2174 – Physics for Engineers II",
+      "EMT 2132 – Materials Science",
+      "EMG 2203 – Engineering Statics",
+    ];
+
+    const saveData = (key, value) => {
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+    };
+    const loadData = (key, fallback) => {
+      try {
+        const r = localStorage.getItem(key);
+        return r ? JSON.parse(r) : fallback;
+      } catch (e) { return fallback; }
+    };
+
+    const genId = () => Math.random().toString(36).slice(2, 9);
+
+    function requestNotificationPermission() {
+      if ("Notification" in window && Notification.permission === "default") {
+        return Notification.requestPermission();
+      }
+      return Promise.resolve(Notification.permission || "denied");
+    }
+
+    function scheduleNotification(cls) {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      const now = new Date();
+      const dayMap = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      cls.days.forEach((day) => {
+        const targetDay = dayMap[day];
+        const [h, m] = cls.time.split(":").map(Number);
+        const next = new Date();
+        next.setHours(h, m, 0, 0);
+        let diff = targetDay - now.getDay();
+        if (diff < 0) diff += 7;
+        if (diff === 0 && next <= now) diff = 7;
+        next.setDate(now.getDate() + diff);
+        const ms = next - now - 15 * 60 * 1000;
+        if (ms > 0) {
+          setTimeout(() => {
+            new Notification(cls.unit, {
+              body: `Class in 15 mins · ${cls.venue || "check venue"}`,
+            });
+          }, ms);
+        }
+      });
+    }
+
+    // Icons
+    const IconCalendar = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    );
+    const IconBook = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+    );
+    const IconPlus = () => (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    );
+    const IconTrash = () => (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+    );
+    const IconX = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    );
+    const IconSearch = () => (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    );
+    const IconFile = () => (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+    );
+    const IconBell = () => (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+    );
+    const IconClipboard = () => (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+    );
+
+    function AttendanceRing({ pct, logsCount }) {
+      const r = 22, circ = 2 * Math.PI * r;
+      const color = logsCount === 0 ? "#333" : pct >= 75 ? "#4ade80" : pct >= 50 ? "#facc15" : "#f87171";
+      return (
+        <svg width="56" height="56" viewBox="0 0 60 60" style={{ flexShrink: 0 }}>
+          <circle cx="30" cy="30" r={r} fill="none" stroke="#161616" strokeWidth="5"/>
+          <circle cx="30" cy="30" r={r} fill="none" stroke={color} strokeWidth="5"
+            strokeDasharray={logsCount > 0 ? `${(pct/100)*circ} ${circ}` : `0 ${circ}`}
+            strokeLinecap="round" transform="rotate(-90 30 30)"
+            style={{ transition: "stroke-dasharray 0.4s ease" }}
+          />
+          <text x="30" y="34" textAnchor="middle" fill={color}
+            style={{ fontSize: "11px", fontWeight: 700 }}>
+            {logsCount > 0 ? `${Math.round(pct)}%` : "—"}
+          </text>
+        </svg>
+      );
+    }
+
+    function Modal({ title, onClose, children }) {
+      return (
+        <div style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.9)",
+          display: "flex", alignItems: "center", justifyContent: "center",
+          zIndex: 1000, padding: "16px", backdropFilter: "blur(6px)"
+        }}>
+          <div style={{
+            background: "#0c0c0c", border: "1px solid #222", borderRadius: "14px",
+            width: "100%", maxWidth: "420px", padding: "22px", maxHeight: "90vh", overflowY: "auto"
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
+              <span style={{ color: "#e5e5e5", fontSize: "13px", fontWeight: 700, letterSpacing: "0.05em" }}>{title}</span>
+              <button onClick={onClose} style={{ background: "none", border: "none", color: "#555", cursor: "pointer", padding: "4px" }}><IconX /></button>
+            </div>
+            {children}
+          </div>
+        </div>
+      );
+    }
+
+    const inputStyle = {
+      width: "100%", background: "#050505", border: "1px solid #222",
+      borderRadius: "8px", padding: "11px 12px", color: "#e5e5e5",
+      fontSize: "13px", outline: "none", boxSizing: "border-box", marginBottom: "12px",
+    };
+    const labelStyle = {
+      display: "block", fontSize: "10px", color: "#666",
+      letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: "6px",
+    };
+    const btnPrimary = {
+      width: "100%", background: "#c8f764", border: "none",
+      borderRadius: "8px", padding: "12px", color: "#000",
+      fontSize: "12px", fontWeight: 700, cursor: "pointer", letterSpacing: "0.05em",
+    };
+
+    function UnitInput({ value, onChange, customUnits }) {
+      return (
+        <div style={{ marginBottom: "12px" }}>
+          <label style={labelStyle}>Unit Name / Code (type any unit)</label>
+          <input
+            style={{ ...inputStyle, marginBottom: 0 }}
+            list="unit-suggestions"
+            value={value}
+            onChange={e => onChange(e.target.value)}
+            placeholder="e.g. EMG 2205 – Engineering Drawing"
+          />
+          <datalist id="unit-suggestions">
+            {customUnits.map(u => <option key={u} value={u} />)}
+          </datalist>
+        </div>
+      );
+    }
+
+    function AddClassModal({ onClose, onAdd, customUnits }) {
+      const [unit, setUnit] = useState("");
+      const [days, setDays] = useState([]);
+      const [time, setTime] = useState("08:00");
+      const [venue, setVenue] = useState("");
+      const [lecturer, setLecturer] = useState("");
+
+      const DAYS_LIST = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      const toggleDay = (d) => setDays(p => p.includes(d) ? p.filter(x => x !== d) : [...p, d]);
+
+      return (
+        <Modal title="ADD CLASS" onClose={onClose}>
+          <UnitInput value={unit} onChange={setUnit} customUnits={customUnits} />
+          <label style={labelStyle}>Days</label>
+          <div style={{ display: "flex", gap: "6px", marginBottom: "12px", flexWrap: "wrap" }}>
+            {DAYS_LIST.map(d => (
+              <button key={d} type="button" onClick={() => toggleDay(d)} style={{
+                padding: "7px 12px", borderRadius: "6px", fontSize: "11px", cursor: "pointer",
+                border: days.includes(d) ? "1px solid #c8f764" : "1px solid #222",
+                background: days.includes(d) ? "rgba(200,247,100,0.12)" : "#050505",
+                color: days.includes(d) ? "#c8f764" : "#555",
+              }}>{d}</button>
+            ))}
+          </div>
+          <label style={labelStyle}>Time</label>
+          <input type="time" style={inputStyle} value={time} onChange={e => setTime(e.target.value)} />
+          <label style={labelStyle}>Venue / Hall</label>
+          <input style={inputStyle} value={venue} onChange={e => setVenue(e.target.value)} placeholder="e.g. LH3, Block C" />
+          <label style={labelStyle}>Lecturer (optional)</label>
+          <input style={inputStyle} value={lecturer} onChange={e => setLecturer(e.target.value)} placeholder="e.g. Dr. Mwangi" />
+          <button style={btnPrimary} onClick={() => {
+            if (!unit.trim() || days.length === 0) return;
+            onAdd({ id: genId(), unit: unit.trim(), days, time, venue: venue.trim(), lecturer: lecturer.trim() });
+            onClose();
+          }}>SAVE CLASS</button>
+        </Modal>
+      );
+    }
+
+    function AddPdfModal({ onClose, onAdd, customUnits }) {
+      const [unit, setUnit] = useState("");
+      const [title, setTitle] = useState("");
+      const [topic, setTopic] = useState("");
+      const [link, setLink] = useState("");
+      const [notes, setNotes] = useState("");
+
+      const handlePaste = async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) setLink(text.trim());
+        } catch (e) {}
+      };
+
+      return (
+        <Modal title="ADD PDF / RESOURCE" onClose={onClose}>
+          <UnitInput value={unit} onChange={setUnit} customUnits={customUnits} />
+          <label style={labelStyle}>Document Title</label>
+          <input style={inputStyle} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Week 4 Lecture Notes" />
+          <label style={labelStyle}>Topic / Chapter (optional)</label>
+          <input style={inputStyle} value={topic} onChange={e => setTopic(e.target.value)} placeholder="e.g. Miller Indices" />
+          <label style={labelStyle}>Link (Drive / WhatsApp / URL)</label>
+          <div style={{ display: "flex", gap: "6px", marginBottom: "12px" }}>
+            <input style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={link} onChange={e => setLink(e.target.value)} placeholder="Paste link..." />
+            <button type="button" onClick={handlePaste} title="Paste from clipboard" style={{
+              background: "#111", border: "1px solid #222", borderRadius: "8px", color: "#aaa", padding: "0 12px", cursor: "pointer"
+            }}><IconClipboard /></button>
+          </div>
+          <label style={labelStyle}>Notes (optional)</label>
+          <textarea style={{ ...inputStyle, resize: "vertical", minHeight: "64px" }} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Quick note..." />
+          <button style={btnPrimary} onClick={() => {
+            if (!title.trim() || !unit.trim()) return;
+            onAdd({
+              id: genId(), unit: unit.trim(), title: title.trim(),
+              topic: topic.trim(), link: link.trim(), notes: notes.trim(),
+              added: new Date().toLocaleDateString("en-GB"),
+            });
+            onClose();
+          }}>SAVE RESOURCE</button>
+        </Modal>
+      );
+    }
+
+    function LogModal({ cls, attendance, onLog, onClose }) {
+      const logs = attendance[cls.id] || [];
+      const attended = logs.filter(l => l.attended).length;
+      const total = logs.length;
+      const pct = total ? (attended / total) * 100 : 0;
+
+      let guardianText = "No logs yet. Show up to your first class.";
+      let guardianColor = "#555";
+      if (total > 0) {
+        if (pct >= 75) {
+          let simAtt = attended, simTot = total, safeSkips = 0;
+          while ((simAtt / (simTot + 1)) * 100 >= 75) {
+            simTot++;
+            safeSkips++;
+          }
+          guardianText = safeSkips > 0
+            ? `Safe zone: You can miss ${safeSkips} more class${safeSkips !== 1 ? "es" : ""} and stay >= 75%.`
+            : `On the edge: Attend the next class to stay >= 75%.`;
+          guardianColor = "#4ade80";
+        } else {
+          let simAtt = attended, simTot = total, need = 0;
+          while ((simAtt / simTot) * 100 < 75) {
+            simAtt++; simTot++; need++;
+          }
+          guardianText = `Danger zone: Attend the next ${need} class${need !== 1 ? "es" : ""} straight to hit 75%.`;
+          guardianColor = "#f87171";
+        }
+      }
+
+      return (
+        <Modal title={`ATTENDANCE · ${cls.unit.split("–")[0].trim()}`} onClose={onClose}>
+          <div style={{ background: "#050505", border: "1px solid #1a1a1a", borderRadius: "10px", padding: "14px", marginBottom: "16px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+              <AttendanceRing pct={pct} logsCount={total} />
+              <div>
+                <div style={{ color: "#e5e5e5", fontSize: "13px", fontWeight: 700 }}>{attended}/{total} attended</div>
+                <div style={{ color: "#555", fontSize: "11px", marginTop: "3px" }}>{cls.days.join(", ")} · {cls.time}</div>
+              </div>
+            </div>
+            <div style={{ marginTop: "12px", paddingTop: "10px", borderTop: "1px solid #141414", fontSize: "11px", color: guardianColor, fontWeight: 700, lineHeight: 1.4 }}>
+              {guardianText}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
+            <button onClick={() => onLog(cls.id, true)} style={{ ...btnPrimary, background: "#4ade80", flex: 1 }}>✓ ATTENDED</button>
+            <button onClick={() => onLog(cls.id, false)} style={{ ...btnPrimary, background: "#f87171", color: "#fff", flex: 1 }}>✗ MISSED</button>
+          </div>
+
+          <label style={labelStyle}>Recent Logs</label>
+          <div style={{ maxHeight: "150px", overflowY: "auto" }}>
+            {logs.length === 0 ? (
+              <div style={{ fontSize: "11px", color: "#333", textAlign: "center", padding: "10px" }}>No logs yet.</div>
+            ) : (
+              [...logs].reverse().slice(0, 8).map((l, i) => (
+                <div key={i} style={{
+                  display: "flex", justifyContent: "space-between", padding: "7px 10px",
+                  borderRadius: "6px", marginBottom: "4px", fontSize: "11px",
+                  background: l.attended ? "rgba(74,222,128,0.06)" : "rgba(248,113,113,0.06)",
+                  border: l.attended ? "1px solid rgba(74,222,128,0.15)" : "1px solid rgba(248,113,113,0.15)",
+                }}>
+                  <span style={{ color: "#888" }}>{l.date}</span>
+                  <span style={{ color: l.attended ? "#4ade80" : "#f87171", fontWeight: 700 }}>{l.attended ? "attended" : "missed"}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </Modal>
+      );
+    }
+
+    function App() {
+      const [tab, setTab] = useState("classes");
+      const [classes, setClasses] = useState([]);
+      const [attendance, setAttendance] = useState({});
+      const [pdfs, setPdfs] = useState([]);
+      const [customUnits, setCustomUnits] = useState(DEFAULT_UNITS);
+      const [showAddClass, setShowAddClass] = useState(false);
+      const [showAddPdf, setShowAddPdf] = useState(false);
+      const [activeLogClass, setActiveLogClass] = useState(null);
+      const [pdfSearch, setPdfSearch] = useState("");
+      const [pdfFilter, setPdfFilter] = useState("All");
+      const [loaded, setLoaded] = useState(false);
+      const [notifPerm, setNotifPerm] = useState(false);
+
+      useEffect(() => {
+        setClasses(loadData(STORAGE_KEYS.classes, []));
+        setAttendance(loadData(STORAGE_KEYS.attendance, {}));
+        setPdfs(loadData(STORAGE_KEYS.pdfs, []));
+        setCustomUnits(loadData(STORAGE_KEYS.customUnits, DEFAULT_UNITS));
+        setLoaded(true);
+        if ("Notification" in window) setNotifPerm(Notification.permission === "granted");
+      }, []);
+
+      useEffect(() => { if (loaded) saveData(STORAGE_KEYS.classes, classes); }, [classes, loaded]);
+      useEffect(() => { if (loaded) saveData(STORAGE_KEYS.attendance, attendance); }, [attendance, loaded]);
+      useEffect(() => { if (loaded) saveData(STORAGE_KEYS.pdfs, pdfs); }, [pdfs, loaded]);
+      useEffect(() => { if (loaded) saveData(STORAGE_KEYS.customUnits, customUnits); }, [customUnits, loaded]);
+
+      const addClass = useCallback((cls) => {
+        setClasses(p => [...p, cls]);
+        setCustomUnits(u => u.includes(cls.unit) ? u : [...u, cls.unit]);
+        scheduleNotification(cls);
+      }, []);
+
+      const addPdf = useCallback((pdf) => {
+        setPdfs(p => [pdf, ...p]);
+        setCustomUnits(u => u.includes(pdf.unit) ? u : [...u, pdf.unit]);
+      }, []);
+
+      const logAttendance = useCallback((clsId, attended) => {
+        const today = new Date().toLocaleDateString("en-GB");
+        setAttendance(prev => ({
+          ...prev,
+          [clsId]: [...(prev[clsId] || []), { date: today, attended }],
+        }));
+      }, []);
+
+      const deleteClass = (id) => setClasses(p => p.filter(c => c.id !== id));
+      const deletePdf = (id) => setPdfs(p => p.filter(f => f.id !== id));
+
+      const filterList = ["All", ...Array.from(new Set(pdfs.map(p => p.unit.split("–")[0].trim())))];
+      const filteredPdfs = pdfs.filter(p => {
+        const code = p.unit.split("–")[0].trim();
+        const matchUnit = pdfFilter === "All" || code === pdfFilter;
+        const q = pdfSearch.toLowerCase();
+        const matchSearch = !q || p.title.toLowerCase().includes(q) || (p.topic || "").toLowerCase().includes(q) || p.unit.toLowerCase().includes(q);
+        return matchUnit && matchSearch;
+      });
+
+      const totalAttended = Object.values(attendance).flat().filter(l => l.attended).length;
+      const totalLogged = Object.values(attendance).flat().length;
+      const overallPct = totalLogged ? Math.round((totalAttended / totalLogged) * 100) : 0;
+
+      if (!loaded) {
+        return <div style={{ minHeight: "100vh", background: "#020202", display: "flex", alignItems: "center", justifyContent: "center", color: "#c8f764", fontSize: "12px" }}>LOADING...</div>;
+      }
+
+      return (
+        <div style={{ minHeight: "100vh", background: "#020202", color: "#fff", paddingBottom: "40px" }}>
+          <div style={{ borderBottom: "1px solid #141414", padding: "22px 16px 14px" }}>
+            <div style={{ maxWidth: "540px", margin: "0 auto", display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div>
+                <h1 style={{ margin: 0, fontSize: "22px", fontWeight: 700, letterSpacing: "-0.03em", color: "#fff" }}>
+                  ELL, <span style={{ color: "#c8f764" }}>LOCK TF IN</span>
+                </h1>
+                <p style={{ margin: "4px 0 0", fontSize: "11px", color: "#555" }}>my mom is kinda homeless 😭</p>
+              </div>
+              <div style={{ textAlign: "right", display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+                {totalLogged > 0 && (
+                  <div>
+                    <span style={{ fontSize: "20px", fontWeight: 700, color: overallPct >= 75 ? "#4ade80" : overallPct >= 50 ? "#facc15" : "#f87171" }}>{overallPct}%</span>
+                    <div style={{ fontSize: "9px", color: "#444" }}>OVERALL</div>
+                  </div>
+                )}
+                {!notifPerm && "Notification" in window && (
+                  <button onClick={async () => {
+                    const p = await requestNotificationPermission();
+                    setNotifPerm(p === "granted");
+                  }} style={{
+                    background: "rgba(200,247,100,0.08)", border: "1px solid rgba(200,247,100,0.2)",
+                    borderRadius: "6px", padding: "4px 8px", color: "#c8f764", fontSize: "9px",
+                    cursor: "pointer", display: "flex", alignItems: "center", gap: "4px"
+                  }}><IconBell /> REMINDERS</button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ maxWidth: "540px", margin: "0 auto", padding: "12px 16px", display: "flex", gap: "8px" }}>
+            <button onClick={() => setTab("classes")} style={{
+              flex: 1, padding: "10px", borderRadius: "8px", fontSize: "11px", fontWeight: 700, cursor: "pointer",
+              background: tab === "classes" ? "#111" : "transparent",
+              border: tab === "classes" ? "1px solid #222" : "1px solid transparent",
+              color: tab === "classes" ? "#c8f764" : "#555",
+              display: "flex", alignItems: "center", justifyContent: "center", gap: "7px"
+            }}><IconCalendar /> CLASSES</button>
+            <button onClick={() => setTab("pdfs")} style={{
+              flex: 1, padding: "10px", borderRadius: "8px", fontSize: "11px", fontWeight: 700, cursor: "pointer",
+              background: tab === "pdfs" ? "#111" : "transparent",
+              border: tab === "pdfs" ? "1px solid #222" : "1px solid transparent",
+              color: tab === "pdfs" ? "#c8f764" : "#555",
+              display: "flex", alignItems: "center", justifyContent: "center", gap: "7px"
+            }}><IconBook /> PDFs / VAULT</button>
+          </div>
+
+          <div style={{ maxWidth: "540px", margin: "0 auto", padding: "0 16px" }}>
+            {tab === "classes" && (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "10px 0 14px" }}>
+                  <span style={{ fontSize: "10px", color: "#444" }}>{classes.length} CLASS{classes.length !== 1 ? "ES" : ""} · 75% TARGET</span>
+                  <button onClick={() => setShowAddClass(true)} style={{
+                    background: "#c8f764", border: "none", borderRadius: "7px", padding: "7px 12px",
+                    fontSize: "11px", fontWeight: 700, color: "#000", cursor: "pointer",
+                    display: "flex", alignItems: "center", gap: "5px"
+                  }}><IconPlus /> ADD CLASS</button>
+                </div>
+                {classes.length === 0 ? (
+                  <div style={{ border: "1px dashed #1a1a1a", borderRadius: "12px", padding: "36px 20px", textAlign: "center", color: "#444", fontSize: "12px" }}>
+                    No classes added yet.<br />Tap ADD CLASS to lock in.
+                  </div>
+                ) : (
+                  classes.map(cls => {
+                    const logs = attendance[cls.id] || [];
+                    const att = logs.filter(l => l.attended).length;
+                    const pct = logs.length ? (att / logs.length) * 100 : 0;
+                    return (
+                      <div key={cls.id} style={{
+                        background: "#0a0a0a", border: "1px solid #181818", borderRadius: "12px",
+                        padding: "14px", marginBottom: "10px", display: "flex", alignItems: "center", gap: "12px"
+                      }}>
+                        <AttendanceRing pct={pct} logsCount={logs.length} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ color: "#e5e5e5", fontSize: "13px", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cls.unit}</div>
+                          <div style={{ color: "#555", fontSize: "11px", marginTop: "3px" }}>{cls.days.join(" · ")} | {cls.time}{cls.venue ? ` · ${cls.venue}` : ""}</div>
+                          {cls.lecturer && <div style={{ color: "#3a3a3a", fontSize: "10px", marginTop: "2px" }}>{cls.lecturer}</div>}
+                        </div>
+                        <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+                          <button onClick={() => setActiveLogClass(cls)} style={{
+                            background: "rgba(200,247,100,0.08)", border: "1px solid rgba(200,247,100,0.25)",
+                            padding: "6px 10px", borderRadius: "6px", color: "#c8f764", fontSize: "11px", fontWeight: 700, cursor: "pointer"
+                          }}>LOG</button>
+                          <button onClick={() => deleteClass(cls.id)} style={{
+                            background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.15)",
+                            padding: "6px 8px", borderRadius: "6px", color: "#f87171", cursor: "pointer"
+                          }}><IconTrash /></button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </>
+            )}
+
+            {tab === "pdfs" && (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "10px 0 14px" }}>
+                  <span style={{ fontSize: "10px", color: "#444" }}>{filteredPdfs.length} RESOURCE{filteredPdfs.length !== 1 ? "S" : ""}</span>
+                  <button onClick={() => setShowAddPdf(true)} style={{
+                    background: "#c8f764", border: "none", borderRadius: "7px", padding: "7px 12px",
+                    fontSize: "11px", fontWeight: 700, color: "#000", cursor: "pointer",
+                    display: "flex", alignItems: "center", gap: "5px"
+                  }}><IconPlus /> ADD PDF</button>
+                </div>
+                <div style={{ position: "relative", marginBottom: "10px" }}>
+                  <div style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#444", display: "flex" }}><IconSearch /></div>
+                  <input style={{ ...inputStyle, paddingLeft: "36px", marginBottom: 0 }} placeholder="Search title, topic, or unit..." value={pdfSearch} onChange={e => setPdfSearch(e.target.value)} />
+                </div>
+                {filterList.length > 2 && (
+                  <div style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "8px", marginBottom: "6px" }}>
+                    {filterList.map(u => (
+                      <button key={u} onClick={() => setPdfFilter(u)} style={{
+                        flexShrink: 0, padding: "5px 11px", borderRadius: "20px", fontSize: "10px", cursor: "pointer",
+                        border: pdfFilter === u ? "1px solid #c8f764" : "1px solid #222",
+                        background: pdfFilter === u ? "rgba(200,247,100,0.12)" : "#0a0a0a",
+                        color: pdfFilter === u ? "#c8f764" : "#555",
+                      }}>{u}</button>
+                    ))}
+                  </div>
+                )}
+                {filteredPdfs.length === 0 ? (
+                  <div style={{ border: "1px dashed #1a1a1a", borderRadius: "12px", padding: "36px 20px", textAlign: "center", color: "#444", fontSize: "12px" }}>
+                    {pdfs.length === 0 ? "No PDFs tracked yet." : "No matching results."}
+                  </div>
+                ) : (
+                  filteredPdfs.map(pdf => (
+                    <div key={pdf.id} style={{
+                      background: "#0a0a0a", border: "1px solid #181818", borderRadius: "12px",
+                      padding: "14px", marginBottom: "8px", display: "flex", gap: "12px", alignItems: "center"
+                    }}>
+                      <div style={{
+                        width: "34px", height: "34px", borderRadius: "8px", flexShrink: 0,
+                        background: "rgba(200,247,100,0.08)", border: "1px solid rgba(200,247,100,0.2)",
+                        display: "flex", alignItems: "center", justifyContent: "center", color: "#c8f764"
+                      }}><IconFile /></div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ color: "#e5e5e5", fontSize: "13px", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pdf.title}</div>
+                        <div style={{ fontSize: "10px", color: "#555", marginTop: "3px" }}>{pdf.unit.split("–")[0].trim()}{pdf.topic ? ` · ${pdf.topic}` : ""}</div>
+                        {pdf.notes && <div style={{ fontSize: "11px", color: "#444", marginTop: "4px", borderLeft: "2px solid #222", paddingLeft: "6px" }}>{pdf.notes}</div>}
+                      </div>
+                      <div style={{ display: "flex", gap: "10px", alignItems: "center", flexShrink: 0 }}>
+                        {pdf.link && <a href={pdf.link} target="_blank" rel="noreferrer" style={{ color: "#60a5fa", fontSize: "11px", fontWeight: 700, textDecoration: "none" }}>OPEN →</a>}
+                        <button onClick={() => deletePdf(pdf.id)} style={{ background: "none", border: "none", color: "#444", cursor: "pointer", padding: "2px" }}><IconTrash /></button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </>
+            )}
+          </div>
+
+          {showAddClass && <AddClassModal onClose={() => setShowAddClass(false)} onAdd={addClass} customUnits={customUnits} />}
+          {showAddPdf && <AddPdfModal onClose={() => setShowAddPdf(false)} onAdd={addPdf} customUnits={customUnits} />}
+          {activeLogClass && <LogModal cls={activeLogClass} attendance={attendance} onLog={logAttendance} onClose={() => setActiveLogClass(null)} />}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
